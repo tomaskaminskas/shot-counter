@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Shot Counter</title>
+<style>
+/* Layout: full-screen camera view, score cards across the top, tool bar along the bottom, sheets slide up for log and settings. One dark look (gym, camera). */
+:root{
+  --bg:#0c1013; --panel:#151b20; --panel2:#1d252c; --line:#2b353e;
+  --fg:#e9eef2; --dim:#8d9aa5; --made:#35c977; --miss:#ff5d52; --focus:#ffd34d;
+  --font: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:15px/1.35 var(--font);-webkit-user-select:none;user-select:none;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 13px;min-height:42px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+button.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+button.primary{background:var(--made);color:#06210f;border-color:var(--made);font-weight:700}
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+#stage{position:relative;flex:1;min-height:0;background:#000;overflow:hidden}
+#video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#overlay{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#cards{position:absolute;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));display:flex;gap:8px;pointer-events:none}
+.card{pointer-events:auto;flex:1;min-width:0;background:rgba(12,16,19,.78);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border:2px solid var(--line);border-radius:14px;padding:8px 10px;display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:center}
+.card.cur{border-color:var(--focus)}
+.sw{width:14px;height:14px;border-radius:50%;border:2px solid var(--fg);background:transparent}
+.nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.big{grid-column:1/3;font:700 30px/1 var(--mono);font-variant-numeric:tabular-nums}
+.big small{font-size:16px;color:var(--dim);font-weight:500;margin-left:6px}
+.man{grid-row:1/3;grid-column:3;display:flex;gap:6px}
+.man button{min-width:46px;padding:6px 8px;font-weight:700}
+.man .m{color:var(--made)} .man .x{color:var(--miss)}
+#status{position:absolute;left:50%;transform:translateX(-50%);bottom:10px;background:rgba(12,16,19,.8);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font:12px var(--mono);color:var(--dim);white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
+#flash{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:800 64px/1 var(--font);letter-spacing:.04em;padding:16px 28px;border-radius:20px;background:rgba(0,0,0,.55);opacity:0;transition:opacity .5s;pointer-events:none;text-align:center}
+#flash.show{opacity:1;transition:none}
+#flash small{display:block;font-size:20px;font-weight:600;margin-top:6px;color:var(--fg)}
+#bar{display:flex;gap:6px;padding:8px max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:var(--panel);border-top:1px solid var(--line);overflow-x:auto}
+#bar button{flex:0 0 auto}
+#bar .sp{flex:1}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:78%;background:var(--panel);border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding:14px max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));overflow:auto;-webkit-user-select:text;user-select:text;z-index:5}
+.sheet h2{margin:0 0 10px;font-size:17px;display:flex;align-items:center;gap:8px}
+.sheet h2 .sp{flex:1}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.row label{color:var(--dim);min-width:120px}
+.row input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0;flex:1}
+.row input[type=range]{flex:1;min-width:140px}
+.row select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px}
+.note{color:var(--dim);font-size:13px;margin:4px 0 10px;max-width:70ch}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{padding:6px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{color:var(--dim);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+td button{min-height:32px;padding:4px 10px}
+.res-m{color:var(--made);font-weight:700}.res-x{color:var(--miss);font-weight:700}
+.tag{font:11px var(--mono);color:var(--dim)}
+#confirm{display:flex;gap:8px;align-items:center}
+@media (prefers-reduced-motion: reduce){#flash{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="overlay"></canvas>
+    <div id="cards"></div>
+    <div id="flash"></div>
+    <div id="status">Start the camera or open a video</div>
+  </div>
+  <div id="bar">
+    <button id="bCam">Camera</button>
+    <button id="bFile">Video file</button>
+    <input id="file" type="file" accept="video/*" hidden>
+    <button id="bRim">Set rim</button>
+    <button id="bRun" class="primary">Start</button>
+    <span class="sp"></span>
+    <button id="bUndo">Undo</button>
+    <button id="bLog">Log</button>
+    <button id="bSet">Settings</button>
+  </div>
+</div>
+
+<section class="sheet" id="logSheet" hidden>
+  <h2>Shots <span class="sp"></span><button id="bExport">Export CSV</button><button id="bCloseLog">Close</button></h2>
+  <div id="summary"></div>
+  <p class="note">Tap a result to flip it, tap a name to give the shot to the other player.</p>
+  <div style="overflow-x:auto"><table><thead><tr><th>#</th><th>Time</th><th>Player</th><th>Result</th><th>How</th><th></th></tr></thead><tbody id="logBody"></tbody></table></div>
+  <div class="row" id="confirm"><button id="bReset">New session</button><span id="resetAsk" hidden>Delete all shots? <button id="bResetYes">Delete</button> <button id="bResetNo">Keep</button></span></div>
+</section>
+
+<section class="sheet" id="setSheet" hidden>
+  <h2>Settings <span class="sp"></span><button id="bCloseSet">Close</button></h2>
+  <div class="row"><label for="n0">Player 1</label><input type="text" id="n0"><button id="ball0">Pick ball</button><button id="pick0">Pick shirt</button></div>
+  <div class="row"><label for="n1">Player 2</label><input type="text" id="n1"><button id="ball1">Pick ball</button><button id="pick1">Pick shirt</button></div>
+  <div class="row"><label for="mode">Who shot</label>
+    <select id="mode"><option value="turns">Turns: highlighted player</option><option value="ball">Ball colour: each player has own balls</option><option value="colour">Shirt colour (beta)</option></select></div>
+  <p class="note">Several balls at once: best is ball colour, with each player shooting only their own balls and the two colours clearly different (for example orange vs a two-tone or white ball). Shirt colour works out where each ball came from and is less sure.</p>
+  <div class="row"><label for="turnN">Switch after</label>
+    <select id="turnN"><option value="0">never (tap a card)</option><option value="1">1 shot</option><option value="3">3 shots</option><option value="5">5 shots</option><option value="10">10 shots</option><option value="15">15 shots</option><option value="25">25 shots</option></select></div>
+  <div class="row"><label for="camSel">Camera</label><select id="camSel"><option value="">Back camera</option></select></div>
+  <div class="row"><label for="sDiff">Motion threshold</label><input type="range" id="sDiff" min="30" max="160" step="5"><span id="vDiff" class="tag"></span></div>
+  <div class="row"><label for="sNet">Net threshold</label><input type="range" id="sNet" min="0.03" max="0.4" step="0.01"><span id="vNet" class="tag"></span></div>
+  <div class="row"><label for="sCol">Shirt match</label><input type="range" id="sCol" min="30" max="160" step="5"><span id="vCol" class="tag"></span></div>
+  <div class="row"><label for="dbg">Show detection</label><input type="checkbox" id="dbg"></div>
+  <p class="note">Set-up: phone on a tripod behind the shooters, as high as possible, rim and net clearly in view and at least about 50 px wide on screen. Do not move the phone after setting the rim. Shirt colour mode needs two clearly different shirts that differ from the floor and walls.</p>
+</section>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const video = $('#video'), stage = $('#stage'), ov = $('#overlay'), octx = ov.getContext('2d');
+
+/* ---------- state ---------- */
+const KEY = 'shotcounter.v1';
+const DEF = {
+  players: [{name:'Player 1', color:null}, {name:'Player 2', color:null}],
+  shots: [], rim: null, mode: 'turns', current: 0, turnN: 0, turnCount: 0,
+  sens: {diff: 70, net: 0.12, col: 70}, debug: false, camId: ''
+};
+let S;
+try { S = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = structuredClone(DEF); }
+S.sens = Object.assign({}, DEF.sens, S.sens);
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+
+/* ---------- geometry ---------- */
+const K = 24;                                   // rim width in work pixels
+const ROI = {l:-2.5, r:2.5, t:-3, b:1.5};       // work window around the rim, in rim widths
+const RW = Math.round((ROI.r-ROI.l)*K), RH = Math.round((ROI.b-ROI.t)*K);
+const CX = -ROI.l*K, CY = -ROI.t*K;             // rim centre inside the window
+const BA = Math.PI*Math.pow(0.265*K, 2);        // ball area (ball 24 cm, rim 45 cm)
+const NET = {x0:Math.round(CX-0.45*K), x1:Math.round(CX+0.45*K), y0:Math.round(CY+0.15*K), y1:Math.round(CY+0.95*K)};
+const NETA = (NET.x1-NET.x0)*(NET.y1-NET.y0);
+const work = document.createElement('canvas'); work.width = RW; work.height = RH;
+const wctx = work.getContext('2d', {willReadFrequently:true});
+const FW = 128; let FH = 72;
+const full = document.createElement('canvas');
+const fctx = full.getContext('2d', {willReadFrequently:true});
+
+function vdims(){ return {vw: video.videoWidth || 1920, vh: video.videoHeight || 1080}; }
+function contentRect(){
+  const W = stage.clientWidth, H = stage.clientHeight, {vw, vh} = vdims();
+  const s = Math.min(W/vw, H/vh);
+  return {x:(W-vw*s)/2, y:(H-vh*s)/2, s};
+}
+const toVideo = (px,py) => { const r = contentRect(); return {x:(px-r.x)/r.s, y:(py-r.y)/r.s}; };
+const toScreen = (x,y) => { const r = contentRect(); return {x:r.x+x*r.s, y:r.y+y*r.s}; };
+
+function cropDraw(ctx, sx, sy, sw, sh, dw, dh){
+  const {vw, vh} = vdims();
+  const x0 = Math.max(0,sx), y0 = Math.max(0,sy), x1 = Math.min(vw,sx+sw), y1 = Math.min(vh,sy+sh);
+  ctx.fillStyle = '#000'; ctx.fillRect(0,0,dw,dh);
+  if (x1 <= x0 || y1 <= y0) return;
+  const kx = dw/sw, ky = dh/sh;
+  ctx.drawImage(video, x0, y0, x1-x0, y1-y0, (x0-sx)*kx, (y0-sy)*ky, (x1-x0)*kx, (y1-y0)*ky);
+}
+
+/* ---------- source ---------- */
+let stream = null, running = false, wake = null;
+function stopSource(){
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  video.srcObject = null; video.removeAttribute('src');
+}
+async function startCamera(){
+  stopSource();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setStatus('Camera needs an https page (or localhost). Open this page from its https link.'); return;
+  }
+  const v = {width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:60}};
+  if (S.camId) v.deviceId = {exact:S.camId}; else v.facingMode = {ideal:'environment'};
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:false, video:v});
+  } catch (e) { setStatus('Camera refused: ' + e.name + '. Allow camera access for this site in Safari settings.'); return; }
+  video.srcObject = stream; await video.play().catch(()=>{});
+  const st = stream.getVideoTracks()[0].getSettings();
+  setStatus('Camera ' + (st.width||'?') + 'x' + (st.height||'?') + ' @ ' + Math.round(st.frameRate||0) + ' fps' + (S.rim ? '' : ' - now set the rim'));
+  listCameras(); resetModel();
+}
+async function listCameras(){
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    const sel = $('#camSel'); sel.innerHTML = '';
+    const o = document.createElement('option'); o.value = ''; o.textContent = 'Back camera'; sel.appendChild(o);
+    devs.forEach((d,i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || ('Camera ' + (i+1)); sel.appendChild(o); });
+    sel.value = S.camId || '';
+  } catch (e) {}
+}
+function openFile(f){
+  stopSource();
+  video.src = URL.createObjectURL(f); video.loop = false;
+  video.play().catch(()=>{}); resetModel();
+  setStatus('Video: ' + f.name);
+}
+const qsrc = new URLSearchParams(location.search).get('src');
+if (qsrc) { video.src = qsrc; video.controls = false; }
+
+/* ---------- detection ---------- */
+let bg = null, prevT = null, warm = 0, mask = new Uint8Array(RW*RH), lbl = new Int32Array(RW*RH), stack = new Int32Array(RW*RH);
+let D = {shots:[], seen:[], recent:[]};
+let lastBalls = [], lastNet = 0, fps = 0, fpsT = 0, fpsN = 0;
+function resetModel(){ bg = null; warm = 0; prevT = null; D = {shots:[], seen:[], recent:[]}; hist = [[],[]]; }
+
+function blobs(px){
+  lbl.fill(0); const out = []; let id = 0;
+  for (let i = 0; i < RW*RH; i++){
+    if (!mask[i] || lbl[i]) continue;
+    id++; let sp = 0; stack[sp++] = i; lbl[i] = id;
+    let n=0, sx=0, sy=0, x0=1e9, y0=1e9, x1=-1, y1=-1, net=0, cr=0, cg=0, cb=0;
+    while (sp){
+      const j = stack[--sp], x = j % RW, y = (j / RW) | 0;
+      n++; sx += x; sy += y; cr += px[j*4]; cg += px[j*4+1]; cb += px[j*4+2];
+      if (x<x0) x0=x; if (x>x1) x1=x; if (y<y0) y0=y; if (y>y1) y1=y;
+      if (x>=NET.x0 && x<NET.x1 && y>=NET.y0 && y<NET.y1) net++;
+      if (x>0 && mask[j-1] && !lbl[j-1]) { lbl[j-1]=id; stack[sp++]=j-1; }
+      if (x<RW-1 && mask[j+1] && !lbl[j+1]) { lbl[j+1]=id; stack[sp++]=j+1; }
+      if (y>0 && mask[j-RW] && !lbl[j-RW]) { lbl[j-RW]=id; stack[sp++]=j-RW; }
+      if (y<RH-1 && mask[j+RW] && !lbl[j+RW]) { lbl[j+RW]=id; stack[sp++]=j+RW; }
+    }
+    if (n >= 4) out.push({n, x:sx/n, y:sy/n, bw:x1-x0+1, bh:y1-y0+1, net, u:(sx/n-CX)/K, v:(sy/n-CY)/K, col:[cr/n, cg/n, cb/n]});
+  }
+  return out;
+}
+function isBall(b){
+  const lo = Math.min(b.bw,b.bh), hi = Math.max(b.bw,b.bh);
+  return b.n > 0.3*BA && b.n < 3.2*BA && lo >= 0.28*K && lo <= 1.05*K && hi <= 1.9*K && b.n/(b.bw*b.bh) > 0.35;
+}
+
+function process(t){
+  const r = S.rim, w = r.w;
+  cropDraw(wctx, r.x+ROI.l*w, r.y+ROI.t*w, (ROI.r-ROI.l)*w, (ROI.b-ROI.t)*w, RW, RH);
+  const px = wctx.getImageData(0,0,RW,RH).data;
+  const dt = prevT == null ? 0.033 : Math.min(0.5, Math.max(0.001, t-prevT)); prevT = t;
+  const a = 1 - Math.exp(-dt/0.12), aSlow = 1 - Math.exp(-dt/2);
+  if (!bg) { bg = new Float32Array(RW*RH*3); for (let i=0,j=0;i<RW*RH;i++,j+=4){ bg[i*3]=px[j]; bg[i*3+1]=px[j+1]; bg[i*3+2]=px[j+2]; } }
+  const thr = S.sens.diff; let netAll = 0;
+  for (let i=0,j=0,k=0; i<RW*RH; i++, j+=4, k+=3){
+    const d = Math.abs(px[j]-bg[k]) + Math.abs(px[j+1]-bg[k+1]) + Math.abs(px[j+2]-bg[k+2]);
+    const m = d > thr ? 1 : 0; mask[i] = m;
+    const al = m ? aSlow : a;
+    bg[k] += al*(px[j]-bg[k]); bg[k+1] += al*(px[j+1]-bg[k+1]); bg[k+2] += al*(px[j+2]-bg[k+2]);
+  }
+  if (warm < 20) { warm++; return; }
+  const bl = blobs(px);
+  for (const b of bl) netAll += b.net;
+  const balls = bl.filter(isBall);
+  lastBalls = balls;
+  detect(t, balls, netAll);
+}
+
+/* Every ball in the air is its own shot: balls are matched to the open shots by distance to where
+   each shot's ball should be now; a ball no shot claims, seen above the rim in two frames running, opens a new one. */
+function detect(t, balls, netAll){
+  const thr = S.sens.net, pairs = [], used = new Set(), got = new Map();
+  for (const s of D.shots){
+    const last = s.track[s.track.length-1], dt = Math.max(1e-3, t-last.t);
+    const pu = last.u + s.vu*dt, pv = last.v + s.vv*dt;
+    balls.forEach((b, i) => { const d = Math.hypot(b.u-pu, b.v-pv); if (d < 1.8) pairs.push({s, i, d}); });
+  }
+  pairs.sort((a, b) => a.d - b.d);
+  for (const p of pairs){ if (used.has(p.i) || got.has(p.s)) continue; used.add(p.i); got.set(p.s, balls[p.i]); }
+  let ballNet = 0; for (const i of used) ballNet += balls[i].net;
+  const netOther = (netAll - ballNet) / NETA; lastNet = netOther;
+  for (const s of D.shots.slice()) stepShot(t, s, got.get(s) || null, netOther, thr);
+  // The net starting to move (or moving clearly harder) is one event, and it confirms one ball only:
+  // the one that dropped through the rim line most recently before it.
+  D.netHist = (D.netHist || []).filter(h => t - h.t < 0.3);
+  const before = D.netHist.filter(h => t - h.t >= 0.08).map(h => h.v);
+  const base = before.length ? Math.min(...before) : 0;
+  D.netHist.push({t, v:netOther});
+  if (netOther > thr && netOther > 1.5*base + 0.02 && t - (D.netEv || -9) > 0.25){
+    D.netEv = t;
+    const cand = D.shots.filter(s => !s.pending && s.crossT != null && t - s.crossT >= -0.05 && t - s.crossT <= 0.45);
+    if (cand.length) { const s = cand.reduce((a, b) => b.crossT > a.crossT ? b : a); s.pending = {t, why:'through+net'}; }
+    else if (netOther > 2.5*thr){
+      const near = D.shots.filter(s => !s.pending && s.crossT == null && s.nearRim).filter(s => {
+        const lp = s.track[s.track.length-1]; return t - lp.t < 0.4 && Math.abs(lp.u) < 0.6 && lp.v > -1.2 && lp.v < 0.5; });
+      if (near.length) { const s = near.reduce((a, b) => b.lastSeen > a.lastSeen ? b : a); s.pending = {t, why:'net'}; }
+    }
+  }
+  D.recent = D.recent.filter(r => t - r.t < 1.2);
+  const fresh = [];
+  balls.forEach((b, i) => {
+    if (used.has(i) || b.v >= -0.35 || Math.abs(b.u) >= 2.2) return;
+    if (D.recent.some(r => Math.hypot(b.u-r.u, b.v-r.v) < 1.5)) return;      // the ball of a shot just called, bouncing off the rim
+    const prev = D.seen.find(q => !q.done && t - q.t < 0.25 && t > q.t && Math.hypot(b.u-q.u, b.v-q.v) < 1.6);
+    if (prev) { prev.done = true; arm(t, prev, b); } else fresh.push({u:b.u, v:b.v, t, col:b.col});
+  });
+  D.seen = fresh.concat(D.seen.filter(q => !q.done && t - q.t < 0.25 && q.t < t));
+}
+function stepShot(t, s, best, netOther, thr){
+  const last = s.track[s.track.length-1];
+  const dt = Math.max(1e-3, t-last.t);
+  if (best){
+    if (best.col) s.cols.push(best.col);
+    const p = {t, u:best.u, v:best.v};
+    s.vu = 0.6*(p.u-last.u)/dt + 0.4*s.vu; s.vv = 0.6*(p.v-last.v)/dt + 0.4*s.vv;
+    if (last.v < 0 && p.v >= 0.05){
+      const f = (0-last.v)/(p.v-last.v), uc = last.u + f*(p.u-last.u);
+      if (Math.abs(uc) < 0.5) s.crossT = t;
+    }
+    if (s.pending && p.v < -0.3 && t > s.pending.t) { s.pending = null; s.crossT = null; }   // bounced back up
+    s.track.push(p); s.lastSeen = t;
+    if (Math.hypot(p.u, p.v*1.3) < 1.3) s.nearRim = true;
+  }
+  if (netOther > thr) s.netMax = Math.max(s.netMax, netOther);
+  if (s.pending && t - s.pending.t >= 0.3) { finish(s, t, true, s.pending.why); return; }
+  const lp = s.track[s.track.length-1];
+  const gone = t - s.lastSeen > 0.9, timeout = t - s.t0 > 4, wide = Math.abs(lp.u) > 2.3, down = lp.v > 1.2 && Math.abs(lp.u) > 0.6;
+  if (!s.pending && (gone || timeout || wide || down)){
+    if (s.crossT && t - s.crossT < 0.6) return;            // still waiting for the net
+    if (s.nearRim) finish(s, t, false, s.crossT ? 'no net' : gone ? 'lost' : timeout ? 'timeout' : wide ? 'off rim' : 'short/long');
+    else D.shots.splice(D.shots.indexOf(s), 1);             // never reached the rim: a pass, not a shot
+  }
+}
+function arm(t, a, b){
+  D.shots.push({t0:t, track:[{t:a.t, u:a.u, v:a.v}, {t, u:b.u, v:b.v}], vu:(b.u-a.u)/Math.max(0.01, t-a.t), vv:(b.v-a.v)/Math.max(0.01, t-a.t),
+    lastSeen:t, nearRim:false, crossT:null, netT:null, netMax:0, pending:null, cols:[a.col, b.col].filter(Boolean)});
+}
+function finish(s, t, made, why){
+  D.shots.splice(D.shots.indexOf(s), 1);
+  const lp = s.track[s.track.length-1]; D.recent.push({u:lp.u, v:lp.v, t});
+  const who = guessShooter(s);
+  addShot(who.p, made, why + (who.how ? ' / ' + who.how : ''), 'auto');
+}
+
+/* ---------- who shot ---------- */
+let hist = [[],[]], fullTick = 0;
+function colourPass(t){
+  if (S.mode !== 'colour' || !S.players.every(p => p.color)) return;
+  if (++fullTick % 3) return;
+  const {vw, vh} = vdims(); FH = Math.max(1, Math.round(FW*vh/vw));
+  if (full.width !== FW || full.height !== FH) { full.width = FW; full.height = FH; }
+  fctx.drawImage(video, 0, 0, FW, FH);
+  const px = fctx.getImageData(0,0,FW,FH).data, thr = S.sens.col;
+  const acc = S.players.map(() => ({n:0, sx:0, sy:0}));
+  for (let y=0, j=0; y<FH; y++) for (let x=0; x<FW; x++, j+=4){
+    for (let k=0; k<2; k++){
+      const c = S.players[k].color;
+      if (Math.abs(px[j]-c[0]) + Math.abs(px[j+1]-c[1]) + Math.abs(px[j+2]-c[2]) < thr) { const A = acc[k]; A.n++; A.sx += x; A.sy += y; }
+    }
+  }
+  for (let k=0; k<2; k++){
+    const A = acc[k], h = hist[k];
+    h.push({t, n:A.n, cx:A.n ? A.sx/A.n : 0, cy:A.n ? A.sy/A.n : 0});
+    while (h.length && h[0].t < t - 6) h.shift();
+  }
+}
+const cdist = (a, b) => Math.abs(a[0]-b[0]) + Math.abs(a[1]-b[1]) + Math.abs(a[2]-b[2]);
+function guessShooter(s){
+  if (S.mode === 'ball') {
+    if (!S.players.every(p => p.ball) || !s.cols.length) return {p:S.current, how:'ball?'};
+    const m = [0,1,2].map(i => s.cols.reduce((a, c) => a + c[i], 0) / s.cols.length);
+    const d0 = cdist(m, S.players[0].ball), d1 = cdist(m, S.players[1].ball);
+    return {p: d0 <= d1 ? 0 : 1, how: Math.abs(d0-d1) < 25 ? 'ball colour, unsure' : 'ball colour'};
+  }
+  if (S.mode !== 'colour' || !S.players.every(p => p.color) || !S.rim) return {p:S.current, how:''};
+  // Shirt colour: run the ball's early flight back in time (sideways speed is near constant in flight) and
+  // see which player stood where it came from; a jump just before release adds to that player's case.
+  const {vw} = vdims(), toF = u => (S.rim.x + u*S.rim.w)/vw*FW;
+  const tr = s.track.slice(0, 6), n = tr.length;
+  const mt = tr.reduce((a, p) => a + p.t, 0)/n, mx = tr.reduce((a, p) => a + toF(p.u), 0)/n;
+  let sxy = 0, sxx = 0; tr.forEach(p => { sxy += (p.t-mt)*(toF(p.u)-mx); sxx += (p.t-mt)*(p.t-mt); });
+  const vx = sxx > 1e-6 ? sxy/sxx : 0;
+  const cost = [0,1].map(k => {
+    let best = null;
+    for (let T = 0.4; T <= 1.4; T += 0.1){
+      const t = s.t0 - T, xr = mx + vx*(t-mt);
+      const e = hist[k].reduce((b, h) => (h.n >= 3 && Math.abs(h.t - t) < 0.15 && (!b || Math.abs(h.t-t) < Math.abs(b.t-t))) ? h : b, null);
+      if (!e) continue;
+      const c = Math.abs(xr - e.cx)/FW;
+      if (best == null || c < best) best = c;
+    }
+    if (best == null) return null;
+    const h = hist[k].filter(e => e.t >= s.t0-1.6 && e.t <= s.t0 && e.n >= 3);
+    const rise = h.length > 2 ? Math.max(0, Math.max(...h.slice(0, Math.ceil(h.length/3)).map(e => e.cy)) - Math.min(...h.map(e => e.cy)))/FH : 0;
+    return best - rise;
+  });
+  if (cost[0] == null && cost[1] == null) return {p:S.current, how:'shirt?'};
+  if (cost[0] == null) return {p:1, how:'shirt'};
+  if (cost[1] == null) return {p:0, how:'shirt'};
+  return {p: cost[0] <= cost[1] ? 0 : 1, how: Math.abs(cost[0]-cost[1]) < 0.05 ? 'shirt, unsure' : 'shirt'};
+}
+
+/* ---------- shots ---------- */
+function addShot(p, made, how, src){
+  const vt = (video.srcObject ? null : Math.round(video.currentTime*10)/10);
+  S.shots.push({id: Date.now() + Math.random(), t: Date.now(), vt, p, made, how, src, edited:false});
+  if (S.mode === 'turns' && p === S.current && S.turnN > 0){
+    S.turnCount++;
+    if (S.turnCount >= S.turnN) { S.current = 1 - S.current; S.turnCount = 0; }
+  }
+  save(); renderCards(); renderLog(); flash(p, made); beep(made);
+}
+function totals(p){
+  const sh = S.shots.filter(s => s.p === p), m = sh.filter(s => s.made).length;
+  const l10 = sh.slice(-10), m10 = l10.filter(s => s.made).length;
+  return {a:sh.length, m, pct: sh.length ? Math.round(100*m/sh.length) : null, l10:l10.length, m10};
+}
+
+/* ---------- UI ---------- */
+function setStatus(s){ $('#status').textContent = s; }
+function rgb(c){ return c ? 'rgb(' + c.join(',') + ')' : 'transparent'; }
+function renderCards(){
+  const box = $('#cards'); box.innerHTML = '';
+  S.players.forEach((pl, k) => {
+    const T = totals(k), d = document.createElement('div');
+    d.className = 'card' + (S.mode === 'turns' && S.current === k ? ' cur' : '');
+    const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = rgb(S.mode === 'ball' ? pl.ball : pl.color);
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = pl.name;
+    const man = document.createElement('div'); man.className = 'man';
+    const bm = document.createElement('button'); bm.className = 'm'; bm.textContent = '+ In'; bm.setAttribute('aria-label', 'Add a made shot for ' + pl.name);
+    const bx = document.createElement('button'); bx.className = 'x'; bx.textContent = '+ Out'; bx.setAttribute('aria-label', 'Add a missed shot for ' + pl.name);
+    bm.onclick = e => { e.stopPropagation(); addShot(k, true, 'manual', 'manual'); };
+    bx.onclick = e => { e.stopPropagation(); addShot(k, false, 'manual', 'manual'); };
+    man.append(bm, bx);
+    const big = document.createElement('div'); big.className = 'big';
+    big.textContent = T.m + '/' + T.a;
+    const sm = document.createElement('small'); sm.textContent = (T.pct == null ? '-' : T.pct + '%') + (T.l10 ? '  last ' + T.l10 + ': ' + T.m10 : '');
+    big.appendChild(sm);
+    d.append(sw, nm, man, big);
+    d.onclick = () => { S.current = k; S.turnCount = 0; save(); renderCards(); };
+    box.appendChild(d);
+  });
+}
+function fmtTime(ms){ const d = new Date(ms); return d.toTimeString().slice(0,8); }
+function renderLog(){
+  if ($('#logSheet').hidden) return;
+  const sum = $('#summary'); sum.innerHTML = '';
+  const tb = document.createElement('table');
+  const hr = tb.insertRow(); ['Player','3PM','3PA','%','Auto','Edited'].forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.appendChild(th); });
+  S.players.forEach((pl, k) => {
+    const T = totals(k), sh = S.shots.filter(s => s.p === k), r = tb.insertRow();
+    [pl.name, T.m, T.a, T.pct == null ? '-' : T.pct + '%', sh.filter(s => s.src === 'auto').length, sh.filter(s => s.edited).length].forEach(v => { r.insertCell().textContent = v; });
+  });
+  sum.appendChild(tb);
+  const body = $('#logBody'); body.innerHTML = '';
+  S.shots.map((s,i) => [s,i]).reverse().forEach(([s,i]) => {
+    const r = body.insertRow();
+    r.insertCell().textContent = i+1;
+    r.insertCell().textContent = fmtTime(s.t) + (s.vt != null ? ' (' + s.vt + ' s)' : '');
+    const bp = document.createElement('button'); bp.textContent = S.players[s.p].name;
+    bp.onclick = () => { s.p = 1 - s.p; s.edited = true; save(); renderCards(); renderLog(); };
+    r.insertCell().appendChild(bp);
+    const br = document.createElement('button'); br.textContent = s.made ? 'Made' : 'Missed'; br.className = s.made ? 'res-m' : 'res-x';
+    br.onclick = () => { s.made = !s.made; s.edited = true; save(); renderCards(); renderLog(); };
+    r.insertCell().appendChild(br);
+    const c = r.insertCell(); c.className = 'tag'; c.textContent = s.how + (s.edited ? ' / edited' : '');
+    const bd = document.createElement('button'); bd.textContent = 'Delete';
+    bd.onclick = () => { S.shots.splice(i,1); save(); renderCards(); renderLog(); };
+    r.insertCell().appendChild(bd);
+  });
+}
+let flashT = null;
+function flash(p, made){
+  const f = $('#flash'); f.textContent = made ? 'MADE' : 'MISS'; f.style.color = made ? 'var(--made)' : 'var(--miss)';
+  const sm = document.createElement('small'); sm.textContent = S.players[p].name; f.appendChild(sm);
+  f.classList.add('show'); clearTimeout(flashT); flashT = setTimeout(() => f.classList.remove('show'), 700);
+}
+let actx = null;
+function beep(made){
+  try {
+    if (!actx) return;
+    const now = actx.currentTime;
+    (made ? [880, 1320] : [220]).forEach((fr, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.frequency.value = fr; o.type = made ? 'sine' : 'square';
+      g.gain.setValueAtTime(0.0001, now + i*0.12); g.gain.exponentialRampToValueAtTime(0.3, now + i*0.12 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + i*0.12 + (made ? 0.15 : 0.35));
+      o.connect(g).connect(actx.destination); o.start(now + i*0.12); o.stop(now + i*0.12 + 0.4);
+    });
+  } catch (e) {}
+}
+function unlockAudio(){ try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (e) {} }
+
+/* ---------- overlay ---------- */
+function drawOverlay(){
+  const dpr = window.devicePixelRatio || 1, W = stage.clientWidth, H = stage.clientHeight;
+  if (ov.width !== Math.round(W*dpr) || ov.height !== Math.round(H*dpr)) { ov.width = Math.round(W*dpr); ov.height = Math.round(H*dpr); }
+  octx.setTransform(dpr,0,0,dpr,0,0); octx.clearRect(0,0,W,H);
+  if (tapMode === 'rimR' && rimL) { const p = toScreen(rimL.x, rimL.y); dot(p.x, p.y, '#ffd34d'); }
+  const r = S.rim; if (!r) return;
+  const c = toScreen(r.x, r.y), s = contentRect().s, w = r.w*s;
+  octx.lineWidth = 2;
+  octx.strokeStyle = D.shots.length ? '#ffd34d' : 'rgba(255,255,255,.8)';
+  octx.beginPath(); octx.ellipse(c.x, c.y, w/2, Math.max(3, w*0.12), 0, 0, Math.PI*2); octx.stroke();
+  if (!S.debug) return;
+  octx.strokeStyle = 'rgba(255,255,255,.35)'; octx.setLineDash([4,4]);
+  octx.strokeRect(c.x+ROI.l*w, c.y+ROI.t*w, (ROI.r-ROI.l)*w, (ROI.b-ROI.t)*w);
+  octx.strokeStyle = 'rgba(53,201,119,.7)';
+  octx.strokeRect(c.x+(NET.x0-CX)/K*w, c.y+(NET.y0-CY)/K*w, (NET.x1-NET.x0)/K*w, (NET.y1-NET.y0)/K*w);
+  octx.setLineDash([]);
+  for (const b of lastBalls) { octx.strokeStyle = '#4fb3ff'; octx.beginPath(); octx.arc(c.x+b.u*w, c.y+b.v*w, 0.3*w, 0, Math.PI*2); octx.stroke(); }
+  for (const sh of D.shots) {
+    octx.strokeStyle = '#ffd34d'; octx.beginPath();
+    sh.track.forEach((p,i) => { const x = c.x+p.u*w, y = c.y+p.v*w; i ? octx.lineTo(x,y) : octx.moveTo(x,y); }); octx.stroke();
+  }
+  // mask thumbnail
+  const img = octx.createImageData(RW, RH);
+  for (let i=0;i<RW*RH;i++){ const v = mask[i] ? 255 : 0; img.data[i*4]=v; img.data[i*4+1]=v; img.data[i*4+2]=v; img.data[i*4+3]=200; }
+  wctx.putImageData(img, 0, 0);
+  octx.drawImage(work, 8, H-RH-40, RW, RH);
+  octx.fillStyle = '#fff'; octx.font = '11px ui-monospace,monospace';
+  octx.fillText('net ' + lastNet.toFixed(2) + '  ' + fps + ' fps  in air ' + D.shots.length, 8, H-RH-46);
+}
+function dot(x,y,col){ octx.fillStyle = col; octx.beginPath(); octx.arc(x,y,6,0,Math.PI*2); octx.fill(); }
+
+/* ---------- frame loop ---------- */
+function onFrame(now, meta){
+  const t = (meta && meta.mediaTime != null) ? meta.mediaTime : video.currentTime;
+  fpsN++; if (now - fpsT > 1000) { fps = fpsN; fpsN = 0; fpsT = now; }
+  try {
+    if (running && S.rim && video.readyState >= 2) { process(t); colourPass(t); }
+    drawOverlay();
+    if (running && S.rim) setStatus(D.shots.length ? D.shots.length + (D.shots.length > 1 ? ' balls' : ' ball') + ' in the air' : 'Watching - ' + S.shots.length + ' shots');
+  } catch (e) { setStatus('Error: ' + e.message); }
+  schedule();
+}
+function schedule(){
+  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) video.requestVideoFrameCallback(onFrame);
+  else requestAnimationFrame(n => onFrame(n, null));
+}
+schedule();
+// keep the overlay alive when no frames arrive (paused file, no source)
+setInterval(() => { if (video.paused || !video.readyState) drawOverlay(); }, 250);
+
+/* ---------- taps on the video ---------- */
+let tapMode = null, rimL = null, pickFor = null;
+ov.addEventListener('pointerdown', e => {
+  unlockAudio();
+  const rc = ov.getBoundingClientRect(), v = toVideo(e.clientX-rc.left, e.clientY-rc.top);
+  if (tapMode === 'rimL') { rimL = v; tapMode = 'rimR'; setStatus('Now tap the RIGHT edge of the rim'); drawOverlay(); return; }
+  if (tapMode === 'rimR') {
+    const w = Math.abs(v.x - rimL.x);
+    if (w < 8) { setStatus('Too close together: tap the left edge, then the right edge'); tapMode = 'rimL'; return; }
+    S.rim = {x:(v.x+rimL.x)/2, y:(v.y+rimL.y)/2, w}; tapMode = null; rimL = null; save(); resetModel();
+    setStatus('Rim set (' + Math.round(w) + ' px wide' + (w < 40 ? ' - small, move closer or zoom for better results' : '') + '). Press Start.');
+    $('#bRim').classList.remove('on'); drawOverlay(); return;
+  }
+  if (pickFor != null) {
+    const c = document.createElement('canvas'); c.width = c.height = 9; const cx = c.getContext('2d', {willReadFrequently:true});
+    const sz = pickFor.what === 'ball' ? 5 : 9;
+    cx.drawImage(video, v.x-(sz>>1), v.y-(sz>>1), sz, sz, 0, 0, 9, 9);
+    const d = cx.getImageData(0,0,9,9).data; let r=0,g=0,b=0;
+    for (let i=0;i<d.length;i+=4){ r+=d[i]; g+=d[i+1]; b+=d[i+2]; }
+    const pl = S.players[pickFor.k], col = [Math.round(r/81), Math.round(g/81), Math.round(b/81)];
+    if (pickFor.what === 'ball') pl.ball = col; else pl.color = col;
+    setStatus(pl.name + (pickFor.what === 'ball' ? ' ball' : ' shirt') + ' colour saved'); pickFor = null; save(); renderCards(); return;
+  }
+});
+
+/* ---------- buttons ---------- */
+$('#bCam').onclick = () => { unlockAudio(); startCamera(); };
+$('#bFile').onclick = () => { unlockAudio(); $('#file').click(); };
+$('#file').onchange = e => { const f = e.target.files[0]; if (f) openFile(f); };
+$('#bRim').onclick = () => { tapMode = 'rimL'; rimL = null; $('#bRim').classList.add('on'); setStatus('Tap the LEFT edge of the rim'); };
+$('#bRun').onclick = async () => {
+  unlockAudio();
+  if (!S.rim) { setStatus('Set the rim first'); return; }
+  running = !running; $('#bRun').textContent = running ? 'Pause' : 'Start';
+  $('#bRun').classList.toggle('primary', !running);
+  resetModel();
+  if (running) {
+    if (!video.srcObject && video.paused) video.play().catch(()=>{});
+    try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  } else { setStatus('Paused'); try { wake && wake.release(); } catch (e) {} }
+};
+$('#bUndo').onclick = () => { if (S.shots.length) { S.shots.pop(); save(); renderCards(); renderLog(); } };
+$('#bLog').onclick = () => { $('#setSheet').hidden = true; $('#logSheet').hidden = false; renderLog(); };
+$('#bCloseLog').onclick = () => { $('#logSheet').hidden = true; };
+$('#bSet').onclick = () => { $('#logSheet').hidden = true; $('#setSheet').hidden = false; fillSettings(); };
+$('#bCloseSet').onclick = () => { $('#setSheet').hidden = true; };
+$('#bReset').onclick = () => { $('#resetAsk').hidden = false; };
+$('#bResetNo').onclick = () => { $('#resetAsk').hidden = true; };
+$('#bResetYes').onclick = () => { S.shots = []; S.turnCount = 0; save(); $('#resetAsk').hidden = true; renderCards(); renderLog(); };
+$('#bExport').onclick = async () => {
+  const rows = [['n','time','video_s','player','result','how','source','edited']];
+  S.shots.forEach((s,i) => rows.push([i+1, new Date(s.t).toISOString(), s.vt ?? '', S.players[s.p].name, s.made ? 'made' : 'missed', s.how, s.src, s.edited ? 1 : 0]));
+  const csv = rows.map(r => r.map(v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g,'""') + '"' : v).join(',')).join('\n');
+  const name = 'shots-' + new Date().toISOString().slice(0,16).replace(/[:T]/g,'-') + '.csv';
+  const file = new File([csv], name, {type:'text/csv'});
+  try { if (navigator.canShare && navigator.canShare({files:[file]})) { await navigator.share({files:[file], title:name}); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+};
+
+function fillSettings(){
+  $('#n0').value = S.players[0].name; $('#n1').value = S.players[1].name;
+  $('#mode').value = S.mode; $('#turnN').value = String(S.turnN);
+  $('#sDiff').value = S.sens.diff; $('#sNet').value = S.sens.net; $('#sCol').value = S.sens.col; $('#dbg').checked = S.debug;
+  $('#vDiff').textContent = S.sens.diff; $('#vNet').textContent = S.sens.net; $('#vCol').textContent = S.sens.col;
+}
+$('#n0').oninput = e => { S.players[0].name = e.target.value || 'Player 1'; save(); renderCards(); };
+$('#n1').oninput = e => { S.players[1].name = e.target.value || 'Player 2'; save(); renderCards(); };
+$('#mode').onchange = e => { S.mode = e.target.value; save(); renderCards(); };
+$('#turnN').onchange = e => { S.turnN = +e.target.value; S.turnCount = 0; save(); };
+$('#camSel').onchange = e => { S.camId = e.target.value; save(); if (stream) startCamera(); };
+$('#sDiff').oninput = e => { S.sens.diff = +e.target.value; $('#vDiff').textContent = S.sens.diff; save(); };
+$('#sNet').oninput = e => { S.sens.net = +e.target.value; $('#vNet').textContent = S.sens.net; save(); };
+$('#sCol').oninput = e => { S.sens.col = +e.target.value; $('#vCol').textContent = S.sens.col; save(); };
+$('#dbg').onchange = e => { S.debug = e.target.checked; save(); };
+[0,1].forEach(k => {
+  $('#pick' + k).onclick = () => { pickFor = {k, what:'shirt'}; $('#setSheet').hidden = true; setStatus('Tap ' + S.players[k].name + "'s shirt on the video"); };
+  $('#ball' + k).onclick = () => { pickFor = {k, what:'ball'}; $('#setSheet').hidden = true; setStatus('Tap the middle of ' + S.players[k].name + "'s ball on the video (hold it still)"); };
+});
+window.addEventListener('resize', drawOverlay);
+document.addEventListener('visibilitychange', async () => { if (!document.hidden && running) { try { wake = await navigator.wakeLock.request('screen'); } catch (e) {} } });
+
+renderCards();
+</script>
+</body>
+</html>
